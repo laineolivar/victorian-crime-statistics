@@ -26,28 +26,43 @@ The aim is to transform complex datasets into accessible, informative visualisat
 
 ## 📊 Visualisations
 
+
+## Data Visualisations
+
 ### 1. Statewide Crime Trends
 
-Explores changes in recorded offences across Victoria over time, highlighting overall trends and differences between offence categories.
+Examines recorded offences across six offence divisions in Victoria
+between 2017 and 2026, highlighting differences in crime trends.
 
-### 2. Crime Trends Across Local Government Areas
+![Statewide Crime Trends](images/statewide-trends.png)
 
-Compares percentage changes in recorded offences across Victorian LGAs between 2022 and 2026.
+### 2. Geographic Crime Patterns
 
-### 3. Crime Categories Across LGAs
+An interactive choropleth map comparing changes in recorded offence
+rates across Victoria's 79 local government areas.
 
-An interactive heatmap examining the distribution of offence divisions across the 12 LGAs with the highest recorded offence counts in 2026.
+![Geographic Crime Patterns](images/geographic-patterns.png)
+
+### 3. Local Crime Patterns
+
+A heatmap comparing percentage changes across six offence divisions
+in 12 selected Victorian LGAs between 2022 and 2026.
+
+![Local Crime Patterns](images/localcrime-patterns.png)
 
 ### 4. Youth Offending Trends
 
-Examines alleged offender trends across four age groups:
+An interactive line chart exploring alleged offender incident rates
+across four age groups from 2017 to 2026.
 
-- 12–14 years
-- 15–17 years
-- 18–19 years
-- 20–24 years
+![Youth Offending Trends](images/youth-trends.png)
 
-The visualisation highlights differences in recorded offending patterns over time.
+### 5. Offence Types by Age Group
+
+A 100% stacked bar chart comparing the composition of alleged
+offender incidents across four age groups in 2026.
+
+![Offence Types by Age Group](images/offence-types.png)
 
 ## 🗂️ Data Sources
 
