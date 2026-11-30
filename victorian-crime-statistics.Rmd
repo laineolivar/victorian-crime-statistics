@@ -1,0 +1,1021 @@
+---
+title: "Is Victoria's Crime Wave Everyone's Crime Wave?"
+author: "Ghislaine Olivar"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    theme: flatly
+    code_folding: hide
+    self_contained: true
+---
+
+```{r setup, include=FALSE}
+library(tidyverse)
+library(readxl)
+library(plotly)
+library(scales)
+library(leaflet)
+library(sf)
+
+knitr::opts_chunk$set(
+  echo = FALSE,
+  warning = FALSE,
+  message = FALSE
+)
+
+# Load datasets
+lga_crime <- read_csv("recorded_offences_lga.csv")
+
+offenders_age <- read_excel("alleged_offenders.xlsx", sheet = "Table 02")
+
+offenders_type <- read_excel("alleged_offenders.xlsx", sheet = "Table 04")
+```
+
+```{css, echo=FALSE}
+.main-container {
+  max-width: 1100px !important;
+}
+
+#TOC a {
+  white-space: normal;
+  overflow-wrap: break-word;
+}
+
+.html-widget {
+  max-width: 100%;
+}
+
+@media (max-width: 768px) {
+  .main-container {
+    padding-left: 15px;
+    padding-right: 15px;
+  }
+}
+```
+
+# Introduction
+
+Concerns about public safety in Melbourne, following recent increases in recorded crime, prompted this investigation. Public discussion of youth offending raised a simple question: if recorded crime is rising, is every Victorian community seeing the same trend?
+
+This report tests that using Crime Statistics Agency data for the years ending June 2017 to 2026. It looks at three things: statewide trends by offence category, changes in offence rates across Victoria’s 79 local government areas (LGAs), and alleged offender incident rates for four younger age groups.
+
+The aim is not to treat recorded crime as a single measure of public safety, but to show how the picture changes depending on the category, place and age group examined.
+
+```{r explore-data, include=FALSE}
+glimpse(lga_crime)
+glimpse(offenders_age)
+glimpse(offenders_type)
+```
+
+# Statewide Trends
+
+Property and deception offences make up a large share of Victoria’s recorded crime, but other offence categories have moved differently between 2017 and 2026. A single statewide total hides which types of crime are rising, falling or holding steady.
+
+That means the overall trend isn’t driven equally by every offence category. It also leaves a bigger question open: are these changes spread across Victoria, or concentrated in particular communities?
+
+```{r prepare-chart1, include=FALSE}
+crime_trends <- lga_crime %>%
+  filter(year_ending == "June") %>%
+  group_by(year, offence_division) %>%
+  summarise(
+    total_offences = sum(offence_count, na.rm = TRUE),
+    .groups = "drop"
+  ) %>%
+  rename(
+    `Year` = year,
+    `Offence Division` = offence_division
+  )
+
+print(crime_trends)
+```
+
+
+```{r chart1, fig.width=9.5, fig.height=7.5}
+p1 <- ggplot(
+  crime_trends,
+  aes(
+    x = `Year`,
+    y = total_offences,
+    group = `Offence Division`,
+    text = paste0(
+      "Year: ", `Year`,
+      " Offence: ", `Offence Division`,
+      " Count: ", comma(total_offences)
+    )
+  )
+) +
+  geom_line(
+    colour = "#2878B5",
+    linewidth = 1
+  ) +
+  geom_point(
+    colour = "#2878B5",
+    size = 2
+  ) +
+  facet_wrap(
+    ~ `Offence Division`,
+    scales = "free_y",
+    ncol = 2
+  ) +
+  scale_x_continuous(
+    breaks = seq(2018, 2026, 2)
+  ) +
+  scale_y_continuous(
+    labels = comma
+  ) +
+  labs(
+    title = "Not all crime categories follow the same trend",
+    subtitle = "Recorded offences summed across Victorian LGAs, years ending June 2017–2026",    
+    x = "Year ending June",
+    y = "Recorded offences",
+    caption = "Source: Crime Statistics Agency Victoria"
+  ) +
+  theme_minimal(base_size = 12) +
+  theme(
+  plot.title = element_text(
+    face = "bold",
+    size = 16,
+    margin = margin(b = 15)
+  ),
+  strip.text = element_text(
+    face = "bold",
+    size = 10,
+    margin = margin(t = 6, b = 4)
+  ),
+  panel.spacing = unit(0.8, "lines"),
+  panel.grid.minor = element_blank()
+)
+
+ggplotly(p1, tooltip = "text") %>%
+  layout(
+    autosize = TRUE,
+    height = 720,
+    margin = list(
+      l = 65,
+      r = 25,
+      t = 65,
+      b = 55
+    )
+  ) %>%
+  config(responsive = TRUE)
+```
+*Note.* Crime data sourced from the Crime Statistics Agency (2026b).
+
+**Chart Summary:** Six small-multiple line charts show recorded offences across Victoria from 2017 to 2026, separated by offence category. Property and deception offences account for a substantial proportion of recorded offences, while other categories show different patterns over time. Each panel uses its own vertical scale.
+
+*Recorded offences were aggregated across Victorian LGAs by year and offence division. These totals represent offences included in the LGA dataset and may differ from separately published statewide figures. Each panel uses its own vertical scale to emphasise changes within categories; line heights should not be compared directly between panels.*
+
+Statewide trends provide an overview, but they cannot show whether increases are widespread across Victoria or concentrated in particular communities. To investigate that distinction, the next visualisation examines recorded offence rates geographically.
+
+```{r explore-and-prepare-lga, include=FALSE}
+# calculate annual recorded offences for each LGA
+lga_yearly <- lga_crime %>%
+  filter(year_ending == "June") %>%
+  group_by(year, lga) %>%
+  summarise(
+    total_offences = sum(offence_count, na.rm = TRUE),
+    crime_rate = sum(lga_rate_per_100000, na.rm = TRUE),
+    .groups = "drop"
+  )
+
+# compare 2022 and 2026
+lga_change <- lga_yearly %>%
+  filter(year %in% c(2022, 2026)) %>%
+  select(year, lga, total_offences, crime_rate) %>%
+  pivot_wider(
+    names_from = year,
+    values_from = c(total_offences, crime_rate)
+  ) %>%
+  mutate(
+    rate_change = crime_rate_2026 - crime_rate_2022,
+    percent_change = 100 * rate_change / crime_rate_2022
+  )
+
+lga_change %>%
+  arrange(desc(percent_change)) %>%
+  select(lga, crime_rate_2022, crime_rate_2026,
+         percent_change) %>%
+  print(n = 15)
+```
+
+
+```{r verify-lga-data, include=FALSE}
+# check consistency of population denominators
+rate_check <- lga_crime %>%
+  filter(
+    year_ending == "June",
+    offence_count > 0,
+    lga_rate_per_100000 > 0
+  ) %>%
+  mutate(
+    implied_population =
+      offence_count * 100000 / lga_rate_per_100000
+  ) %>%
+  group_by(year, lga) %>%
+  summarise(
+    population_ratio =
+      max(implied_population) / min(implied_population),
+    .groups = "drop"
+  )
+
+rate_check %>%
+  summarise(
+    combinations = n(),
+    highest_ratio = max(population_ratio, na.rm = TRUE),
+    inconsistent = sum(population_ratio > 1.01, na.rm = TRUE)
+  )
+
+# check duplicate offence subgroup records
+duplicate_check <- lga_crime %>%
+  count(
+    year,
+    year_ending,
+    lga,
+    police_service_area,
+    offence_subgroup
+  ) %>%
+  filter(n > 1)
+
+duplicate_check
+```
+
+
+```{r compare-timeframes, include=FALSE}
+# compare different starting years with 2026
+lga_time_comparison <- lga_yearly %>%
+  filter(year %in% c(2017, 2022, 2025, 2026)) %>%
+  select(year, lga, crime_rate) %>%
+  pivot_wider(
+    names_from = year,
+    names_prefix = "rate_",
+    values_from = crime_rate
+  ) %>%
+  mutate(
+    change_2017_2026 =
+      100 * (rate_2026 - rate_2017) / rate_2017,
+
+    change_2022_2026 =
+      100 * (rate_2026 - rate_2022) / rate_2022,
+
+    change_2025_2026 =
+      100 * (rate_2026 - rate_2025) / rate_2025
+  )
+
+lga_time_comparison %>%
+  summarise(
+    increased_since_2017 =
+      sum(change_2017_2026 > 0, na.rm = TRUE),
+
+    increased_since_2022 =
+      sum(change_2022_2026 > 0, na.rm = TRUE),
+
+    increased_since_2025 =
+      sum(change_2025_2026 > 0, na.rm = TRUE)
+  )
+```
+
+```{r prepare-map-data, include=FALSE}
+map_data <- lga_yearly %>% filter(year %in% c(2017, 2022, 2025, 2026)) %>%
+  select(lga, year, crime_rate) %>%
+  pivot_wider(
+    names_from = year,
+    names_prefix = "rate_",
+    values_from = crime_rate
+  ) %>%
+  pivot_longer(
+    cols = c(rate_2017, rate_2022, rate_2025),
+    names_to = "start_year",
+    values_to = "starting_rate"
+  ) %>%
+  mutate(
+    start_year = parse_number(start_year),
+    comparison = paste0(start_year, "-2026"),
+    percent_change = 
+      100 * (rate_2026 - starting_rate) / starting_rate,
+    direction = case_when(
+      percent_change > 0 ~ "Increase",
+      percent_change < 0 ~ "Decrease",
+      percent_change == 0 ~ "Unchanged",
+      TRUE ~ NA_character_
+    )
+  )
+
+map_data %>% count(comparison, direction)
+
+# check each LGA only appears once per comparison
+map_data %>% 
+  count(comparison, lga) %>%
+  filter(n != 1)
+```
+
+```{r load-victorian-boundaries, include=FALSE}
+# read shapefile
+lga_shapes <- st_read("LGA_2025_AUST_GDA2020.shp",
+                      quiet = TRUE)
+
+# keep only the 79 lgas
+vic_shapes <- lga_shapes %>%
+  filter(
+    STE_CODE21 == "2",
+    !LGA_CODE25 %in% c("29399", "29499", "29799")
+  )
+
+nrow(vic_shapes)
+glimpse(vic_shapes)
+
+vic_shapes <- vic_shapes %>%
+  mutate(
+    lga = case_when(
+      LGA_NAME25 == "Bayside (Vic.)" ~ "Bayside",
+      LGA_NAME25 == "Colac Otway" ~ "Colac-Otway",
+      LGA_NAME25 == "Kingston (Vic.)" ~ "Kingston",
+      LGA_NAME25 == "Latrobe (Vic.)" ~ "Latrobe",
+      TRUE ~ LGA_NAME25
+    )
+  )
+
+# join the crime data
+crime_map <- vic_shapes %>%
+  left_join(map_data, by = "lga")
+
+nrow(crime_map)
+sum(is.na(crime_map$percent_change))
+
+```
+
+# Geographic Patterns
+
+The baseline year changes the result. Between 2022 and 2026, 73 of 79 LGAs recorded higher offence rates, but between 2025 and 2026 only 28 did. I selected 2022 as the primary comparison because it broadly represents the period following the easing of major COVID-19 restrictions, although the reporting year still includes some restricted months, which may inflate the measured increases. The 2017 and 2025 baselines are included to show how sensitive the findings are to this choice.
+
+The two comparisons don’t contradict each other. They measure different windows: a rise since 2022 says nothing certain about the latest year, and offence rates can climb over several years and still fall in the most recent one.
+
+**Explore the map:** Switch between the three comparison periods using the selector in the top-right corner. Red indicates increased recorded offence rates, while blue indicates decreases. Hover over or click an LGA to inspect its statistics.
+
+```{r interactive-crime-map}
+map_all <- crime_map %>%
+  st_transform(4326)
+
+max_change <- max(
+  abs(map_all$percent_change),
+  na.rm = TRUE
+)
+
+pal <- colorNumeric(
+  palette = c(
+    "#2166AC",
+    "#F7F7F7",
+    "#B2182B"
+  ),
+  domain = c(-max_change, max_change)
+)
+
+# create map
+m <- leaflet(
+  width = "100%",
+  height = 550,
+  options = leafletOptions(
+    zoomControl = TRUE,
+    attributionControl = TRUE
+  )
+)
+
+# add separate polygon layer for each period
+for (period in c("2017-2026", "2022-2026", "2025-2026")) {
+  
+  period_data <- map_all %>%
+    filter(comparison == period)
+  
+  m <- m %>%
+    addPolygons(
+      data = period_data,
+      group = period,
+      fillColor = ~pal(percent_change),
+      fillOpacity = 1,
+      color = "white",
+      weight = 0.5,
+      label = ~paste0(
+        lga, ": ", round(percent_change, 1), "%"
+      ),
+      popup = ~paste0(
+        "<b>", lga, "</b><br>",
+        "Period: ", comparison, "<br>",
+        "Starting rate: ", round(starting_rate, 1), "<br>",
+        "2026 rate: ", round(rate_2026, 1), "<br>",
+        "Change: ", round(percent_change, 1), "%"
+      ),
+      highlightOptions = highlightOptions(
+        color = "#333333",
+        weight = 2,
+        bringToFront = TRUE
+      )
+    )
+}
+
+# add timeframe selector
+m <- m %>%
+  addLayersControl(
+    baseGroups = c(
+      "2017-2026",
+      "2022-2026",
+      "2025-2026"
+    ),
+    options = layersControlOptions(
+      collapsed = FALSE
+    ),
+    position = "topright"
+  ) %>%
+  hideGroup(c("2017-2026", "2025-2026")) %>%
+  addLegend(
+    position = "bottomright",
+    pal = pal,
+    values = c(-max_change, max_change),
+    title = "Rate change (%)",
+    opacity = 1
+  )
+
+m
+```
+
+*Note.* Crime data sourced from the Crime Statistics Agency (2026b). Map boundaries sourced from the Australian Bureau of Statistics (2025).
+
+**Chart Summary:** An interactive map compares changes in recorded offence rates across Victoria's 79 local government areas using three starting years: 2017, 2022 and 2025, with 2026 as the endpoint. Between 2022 and 2026, rates increased in 73 LGAs, compared with only 28 between 2025 and 2026. This demonstrates how the selected comparison period changes the geographic picture.
+
+*Recorded offence rates are expressed per 100,000 residents. These statistics do not directly measure an individual's likelihood of experiencing crime.*
+
+Chart 2 showed that the geographic picture of recorded crime in Victoria changes depending on the comparison period. Overall offence rates, however, don’t show which types of offences are behind those changes. The next chart breaks this down, comparing how six offence categories changed across 12 selected LGAs between 2022 and 2026.
+
+```{r prepare-chart3, include=FALSE}
+# summarise offences by lga
+lga_categories <- lga_crime %>%
+  filter(year_ending == "June") %>%
+  group_by(year, lga, offence_division) %>%
+  summarise(
+    offences = sum(offence_count, na.rm = TRUE),
+    .groups = "drop"
+  )
+
+# compare 2022 with 2026
+category_changes <- lga_categories %>%
+  filter(year %in% c(2022, 2026)) %>%
+  pivot_wider(
+    names_from = year,
+    names_prefix = "offences_",
+    values_from = offences
+  ) %>%
+  mutate(
+    absolute_change = offences_2026 - offences_2022,
+    percent_change = if_else(
+      offences_2022 > 0,
+      100 * absolute_change / offences_2022,
+      NA_real_
+    )
+  )
+```
+
+```{r explore_chart3, include=FALSE}
+# identify offence categories that increased most in victoria
+category_changes %>%
+  group_by(offence_division) %>%
+  summarise(
+    total_2022 = sum(offences_2022, na.rm = TRUE),
+    total_2026 = sum(offences_2026, na.rm = TRUE),
+    absolute_change = total_2026 - total_2022,
+    percent_change = 100 * absolute_change / total_2022,
+    .groups = "drop"
+  ) %>%
+  arrange(desc(absolute_change))
+```
+
+```{r prepare-heatmap, include=FALSE}
+# select the 12 LGAs with the highest offence counts in 2026
+selected_lgas <- lga_yearly %>%
+  filter(year == 2026) %>%
+  slice_max(total_offences, n = 12, with_ties = FALSE) %>%
+  pull(lga)
+
+# filter offence-category changes to the selected LGAs
+heatmap_data <- category_changes %>%
+  filter(lga %in% selected_lgas)
+```
+
+```{r explore-category-percentages, include=FALSE}
+category_changes %>%
+  filter(lga %in% selected_lgas) %>%
+  group_by(offence_division) %>%
+  summarise(
+    median_change = median(percent_change, na.rm = TRUE),
+    min_change = min(percent_change, na.rm = TRUE),
+    max_change = max(percent_change, na.rm = TRUE),
+    .groups = "drop"
+  ) %>%
+  arrange(desc(median_change))
+```
+
+# Local Crime Patterns
+
+**Property offences rose everywhere, but little else did.**
+
+Between 2022 and 2026, property and deception offences increased in all 12 selected LGAs. Changes in drug offences, justice procedures offences and other categories varied from place to place. Even LGAs with similarly high overall offence counts had different mixes of offences behind those totals.
+
+In other words, a rise in recorded crime doesn’t mean the same thing in every community. Overall totals can look alike while the offences driving them differ, so understanding Victoria’s crime trends means looking at what is changing within each community.
+
+```{r test-percentage-heatmap, fig.width=10, fig.height=6.8}
+# use the existing selected LGA data
+heatmap_percent <- heatmap_data %>%
+  mutate(
+    short_category = case_when(
+      grepl("^A ", offence_division) ~ "Against person",
+      grepl("^B ", offence_division) ~ "Property",
+      grepl("^C ", offence_division) ~ "Drugs",
+      grepl("^D ", offence_division) ~ "Public order",
+      grepl("^E ", offence_division) ~ "Justice procedures",
+      grepl("^F ", offence_division) ~ "Other"
+    ),
+    hover_percent = paste0(
+      "LGA: ", lga,
+      " Category: ", short_category,
+      " 2022 count: ", comma(offences_2022),
+      " 2026 count: ", comma(offences_2026),
+      " Change: ", round(percent_change, 1), "%"
+    )
+  )
+
+# order selected LGAs by percentage change in offence rates
+lga_order <- lga_change %>%
+  filter(lga %in% selected_lgas) %>%
+  arrange(percent_change) %>%
+  pull(lga)
+
+# apply the ordering to the heatmap
+heatmap_percent <- heatmap_percent %>%
+  mutate(
+    lga = factor(lga, levels = lga_order),
+    short_category = factor(
+      short_category,
+      levels = c(
+        "Against person",
+        "Property",
+        "Drugs",
+        "Public order",
+        "Justice procedures",
+        "Other"
+      )
+    )
+  )
+
+max_pct <- max(
+  abs(heatmap_percent$percent_change),
+  na.rm = TRUE
+)
+
+p3_percent <- ggplot(
+  heatmap_percent,
+  aes(
+    x = short_category,
+    y = lga,
+    fill = percent_change,
+    text = hover_percent
+  )
+) +
+  geom_tile(
+    colour = "white",
+    linewidth = 0.5
+  ) +
+  scale_fill_gradient2(
+    low = "#2166AC",
+    mid = "#F7F7F7",
+    high = "#B2182B",
+    midpoint = 0,
+    limits = c(-max_pct, max_pct),
+    name = "Change (%)"
+  ) +
+  labs(
+  x = NULL,
+  y = NULL,
+  caption = paste(
+    "Source: Crime Statistics Agency Victoria.",
+    "LGAs selected by highest recorded offence counts in 2026."
+  )
+) +
+  theme_minimal(base_size = 13) +
+  theme(
+  plot.title = element_text(
+    face = "bold",
+    size = 15,
+    margin = margin(b = 10)
+  ),
+  axis.text.x = element_text(
+    angle = 30,
+    hjust = 1,
+    size = 11
+  ),
+  axis.text.y = element_text(size = 11),
+  panel.grid = element_blank(),
+  legend.position = "bottom",
+  plot.margin = margin(20, 25, 25, 20)
+)
+
+ggplotly(p3_percent, tooltip = "text") %>%
+  layout(
+    title = list(
+      text = paste0(
+        "<b>Property offences rose across all 12 selected LGAs</b>",
+        "<br><sup>Other offence categories show more varied changes, 2022–2026</sup>"
+      ),
+      x = 0.5,
+      xanchor = "center"
+    ),
+    margin = list(
+      t = 90,
+      b = 85,
+      l = 115,
+      r = 40
+    )
+  ) %>%
+  config(responsive = TRUE)
+```
+*Note.* Crime data sourced from the Crime Statistics Agency (2026b).
+
+**Chart Summary:** A heatmap shows percentage changes in recorded offences across six offence categories and 12 selected Victorian LGAs between 2022 and 2026. Property and deception offences increased in all 12 LGAs, while other categories experienced a mixture of increases and decreases. Changes are based on offence counts rather than population-adjusted rates.
+
+*The 12 LGAs were selected based on their recorded offence counts in 2026. Percentage changes refer to offence counts, not population-adjusted rates. These LGAs are not representative of every Victorian community.*
+
+Changes in recorded offences also raise questions about who is involved in alleged offending. Concerns about youth crime were an important motivation for this investigation, making age-related patterns worth examining separately.
+
+```{r explore-youth-data, include=FALSE}
+# check columns
+names(offenders_age)
+names(offenders_type)
+
+# check age groups and years
+offenders_age %>%
+  distinct(`Year`, `Age Group`) %>%
+  arrange(`Year`, `Age Group`) %>%
+  print(n = 50)
+
+head(offenders_age, 10)
+```
+
+```{r prepare-chart4, include=FALSE}
+youth_trends <- offenders_age %>%
+  filter(
+    `Year ending` == "June",
+    Sex == "People",
+    `Age Group` %in% c(
+      "12-14 years",
+      "15-17 years",
+      "18-19 years",
+      "20-24 years"
+    )
+  ) %>%
+  mutate(
+    age_group = factor(
+      `Age Group`,
+      levels = c(
+        "12-14 years",
+        "15-17 years",
+        "18-19 years",
+        "20-24 years"
+      )
+    )
+  ) %>%
+  arrange(age_group, Year)
+
+# verify and inspect the data
+youth_trends %>%
+  count(age_group)
+
+youth_trends %>%
+  select(
+    Year,
+    age_group,
+    `Alleged Offender Incidents`,
+    `Rate per 100,000 population 12 years and older`
+  ) %>%
+  print(n = 40)
+```
+# Youth Trends
+
+**Younger age groups saw the biggest increases after 2022, but the latest reporting year points the other way.**
+
+Alleged offender incident rates for 12-14 and 15-17 year olds climbed from 2022 to 2025, then fell in 2026. These rates count incidents, though, not individual people, so they don’t show how many unique young people were involved. They also don’t show whether the same pattern held in each Victorian community.
+
+The 18-19 and 20-24 age groups followed different paths. Which group you look at, and which reporting year you stop at, changes the story.
+
+Explore the chart by hovering over observations and selecting age groups in the legend.
+
+```{r chart4-youth, fig.width=9.5, fig.height=5.5}
+# hover information
+youth_chart <- youth_trends %>%
+  mutate(
+    incident_rate =
+      `Rate per 100,000 population 12 years and older`,
+    hover_text = paste0(
+      "Year ending June: ", Year,
+      " Age group: ", age_group,
+      " Incident rate: ", round(incident_rate, 1),
+      " per 100,000",
+      " Alleged offender incidents: ",
+      comma(`Alleged Offender Incidents`)
+    )
+  )
+
+# create line chart
+p4 <- ggplot(
+  youth_chart,
+  aes(
+    x = Year,
+    y = incident_rate,
+    colour = age_group,
+    linetype = age_group,
+    group = age_group,
+    text = hover_text
+  )
+) +
+  scale_linetype_manual(
+  values = c(
+    "12-14 years" = "solid",
+    "15-17 years" = "dashed",
+    "18-19 years" = "dotdash",
+    "20-24 years" = "dotted"
+  )
+) +
+  geom_line(linewidth = 1.1) +
+  geom_point(size = 2) +
+  scale_x_continuous(
+    breaks = seq(2017, 2026, 1)
+  ) +
+  scale_y_continuous(
+    labels = comma,
+    limits = c(0, NA)
+  ) +
+  scale_colour_manual(
+    values = c(
+      "12-14 years" = "#0072B2",
+      "15-17 years" = "#D55E00",
+      "18-19 years" = "#009E73",
+      "20-24 years" = "#CC79A7"
+    )
+  ) +
+  labs(
+    x = "Year ending June",
+    y = "Alleged offender incidents per 100,000",
+    colour = "Age group",
+    linetype = "Age group"
+  ) +
+  theme_minimal(base_size = 13) +
+  theme(
+    legend.position = "bottom",
+    panel.grid.minor = element_blank()
+  )
+
+
+ggplotly(p4, tooltip = "text") %>%
+  layout(
+    title = list(
+      text = paste0(
+        "<b>Younger age groups saw larger increases after 2022</b>",
+        "<br><sup>Alleged offender incident rates, Victoria, 2017–2026</sup>"
+      ),
+      x = 0.5,
+      xanchor = "center"
+    ),
+    xaxis = list(
+  title = "",
+  range = c(2017, 2026)
+),
+    legend = list(
+      orientation = "h",
+      x = 0.5,
+      xanchor = "center",
+      y = -0.18
+    ),
+    margin = list(
+      t = 105,
+      b = 100,
+      l = 85,
+      r = 30
+    )
+  ) %>% 
+  config(responsive = TRUE)
+```
+*Note.* Crime data sourced from the Crime Statistics Agency (2026a). Rates are calculated per 100,000 people within each age group.
+
+**Chart Summary:** A multi-line chart compares alleged offender incident rates across four age groups (12–14, 15–17, 18–19 and 20–24 years) from 2017 to 2026. The two youngest age groups experienced increases between 2022 and 2025, followed by declines in 2026. Trends differ across age groups and reporting periods.
+
+*Alleged offender incidents are not convictions or counts of unique individuals. This measure is different from the recorded offences examined in the preceding charts.*
+
+Chart 4 demonstrated how alleged offender incident rates changed across different age groups and reporting periods. However, these rates alone do not reveal which types of offences contribute to alleged offending within each age group.
+
+# Offence Types
+
+The final visualisation examines the composition of alleged offender incidents across four age groups in 2026. Each bar represents 100% of incidents within that age group, allowing comparisons of the relative contribution of six offence divisions.
+
+**Explore the chart:** Hover over a coloured segment to see its offence category, incident count and percentage. Select categories in the legend to focus on particular types of alleged offending. 
+
+```{r prepare-chart5, include=FALSE}
+# offence composition comparison across age groups in 2026
+offence_composition <- offenders_type %>%
+  filter(
+    Year == 2026,
+    `Year ending` == "June",
+    Sex == "People",
+    `Age Group` %in% c(
+      "12-14 years",
+      "15-17 years",
+      "18-19 years",
+      "20-24 years"
+    )
+  ) %>%
+  group_by(`Age Group`, `Offence Division`) %>%
+  summarise(
+    incidents = sum(`Alleged Offender Incidents`, na.rm = TRUE),
+    .groups = "drop"
+  ) %>%
+  group_by(`Age Group`) %>%
+  mutate(
+    proportion = incidents / sum(incidents),
+    percent = 100 * proportion
+  ) %>%
+  ungroup()
+
+# check each group's proportions total 100%
+check_percentages <- offence_composition %>%
+  group_by(`Age Group`) %>%
+  summarise(
+    total_percent = sum(percent),
+    .groups = "drop"
+  )
+
+print(check_percentages)
+```
+
+
+```{r chart5, fig.width=9.5, fig.height=5.5}
+offence_composition <- offence_composition %>%
+  mutate(
+    age_group = factor(
+      `Age Group`,
+      levels = c(
+        "12-14 years",
+      "15-17 years",
+      "18-19 years",
+      "20-24 years"
+      )
+    ),
+    offence_category = sub(
+      "^[A-F] ", "", `Offence Division`
+    ),
+    hover_text = paste0(
+      "Age group: ", `Age Group`,
+      " Offence: ", offence_category,
+      " Incidents: ", comma(incidents),
+      " Share: ", round(percent, 1), "%"
+    )
+  )
+
+p5 <- ggplot(
+  offence_composition,
+  aes(
+    x = age_group,
+    y = proportion,
+    fill = offence_category,
+    text = hover_text
+  )
+) +
+  geom_col(
+    width = 0.7,
+    colour = "white",
+    linewidth = 0.3
+  ) +
+  scale_fill_manual(
+  values = c(
+    "Crimes against the person" = "#0072B2",
+    "Property and deception offences" = "#E69F00",
+    "Drug offences" = "#009E73",
+    "Public order and security offences" = "#CC79A7",
+    "Justice procedures offences" = "#D55E00",
+    "Other offences" = "#666666"
+  )
+) +
+  scale_y_continuous(
+    labels = percent,
+    breaks = seq(0, 1, by = 0.2),
+    expand = c(0, 0)
+  ) +
+  labs(
+    x = "Age group",
+    y = "Share of alleged offender incidents",
+    fill = "Offence category"
+  ) +
+  theme_minimal(base_size = 13) +
+  theme(
+    legend.position = "bottom",
+    panel.grid.minor = element_blank()
+  )
+
+ggplotly(p5, tooltip = "text") %>%
+  layout(
+    title = list(
+      text = paste0(
+        "<b>Property offences dominate youth incidents</b>",
+        "<br><sup>Alleged offender incident composition by age, Victoria, 2026</sup>"
+    ),
+      x = 0.5,
+      xanchor = "center",
+      font = list(size = 17)
+    ),
+    xaxis = list(
+      title = ""
+    ),
+    legend = list(
+      orientation = "h",
+      x = 0.5,
+      xanchor = "center",
+      y = -0.25,
+      yanchor = "top"
+    ),
+    margin = list(
+      t = 100,
+      b = 130,
+      l = 85,
+      r = 30
+    )
+  ) %>%
+  config(responsive = TRUE)
+```
+*Note.* Crime data sourced from the Crime Statistics Agency (2026a).
+
+**Chart Summary:** A 100% stacked bar chart compares the distribution of alleged offender incidents across six offence categories and four age groups in 2026. Property and deception offences accounted for 53.9% and 53.7% of incidents among those aged 12–14 and 15–17 respectively, compared with 42.0% and 40.8% among those aged 18–19 and 20–24. The percentages describe incident composition, not the proportion of individuals who allegedly offended.
+
+## What does the offence composition reveal?
+
+Property and deception offences accounted for **53.9% of alleged offender incidents among 12–14-year-olds** and **53.7% among 15–17-year-olds** in 2026. The corresponding shares were lower for ages 18–19 (42.0%) and 20–24 (40.8%).
+
+Crimes against the person also represented a substantial proportion across all four age groups. However, other offence categories showed different patterns. Justice procedures offences accounted for 1.9% of incidents among 12–14-year-olds, compared with 15.6% among 20–24-year-olds. Drug offences similarly represented a larger share among the older groups.
+
+These differences highlight why youth offending should not be treated as a single, uniform category. The types of alleged offending recorded vary across age groups.
+
+*The percentages describe the distribution of alleged offender incidents within each age group, not the proportion of young people who allegedly offended. An incident can involve multiple alleged offenders, and the statistics should not be interpreted as convictions or population-adjusted offending rates.*
+
+# Conclusion
+
+So, is Victoria’s crime wave everyone’s crime wave? Not quite. It depends on where you look and which years you compare.
+
+From 2022 to 2026, recorded offence rates rose in 73 of Victoria’s 79 LGAs. Narrow the window to 2025 to 2026, though, and only 28 LGAs saw an increase. That gap was the clearest finding of the investigation: the same state can look very different depending on the comparison period.
+
+Geography is only part of it. Property and deception offences rose in all 12 LGAs in the heatmap, while other offence categories moved in different directions from place to place. Alleged offender incidents also varied by age group.
+
+These figures need careful reading. Recorded offences reflect reporting habits and police activity as well as actual crime, and they don’t measure any one person’s risk of being a victim. Future work could look at longer-term, population-adjusted trends for specific communities and offence types.
+
+# Methodology and Limitations
+
+## Data Sources
+
+This investigation uses two Crime Statistics Agency (CSA) Victoria datasets covering the years ending June 2017–2026: recorded offences by local government area (LGA) and alleged offender incidents. The LGA dataset provides offence counts and population-adjusted rates used to investigate statewide trends, geographic differences and offence categories. The alleged offender dataset provides incident counts and rates for examining youth offending patterns. Geographic boundaries were obtained from the Australian Bureau of Statistics (2025) to support the interactive LGA map.
+
+## Data preparation and analysis
+
+The data were processed in R using `tidyverse` and `readxl`. Visualisations were created using `ggplot2`, `plotly`, `sf` and `leaflet`. 
+
+Statewide offence trends were derived by aggregating recorded offence counts across LGAs for each reporting year and offence division. For geographic comparisons, offence counts and their corresponding population-adjusted rates were aggregated by LGA and reporting year. Percentage changes in LGA offence rates were calculated using 2017, 2022 and 2025 as starting years, with 2026 as the comparison endpoint.
+
+Data validation found consistent implied denominators across 790 LGA-year combinations, supporting the aggregation of offence subgroup rates. No duplicate records were detected at the year, lga, reporting period, police service area and offence-subgroup level.
+
+The offence-category heatmap examines the 12 LGAs with the highest recorded offence counts in 2026. Percentage changes were calculated from offence counts between 2022 and 2026. The youth-offending comparison uses CSA-reported alleged offender incident rates for four age groups. For the fifth visualisation, alleged offender incidents were grouped by age and offence division for 2026. Each offence division's count was divided by the total incidents across the six divisions for that age group to calculate its percentage share.
+
+## Limitations
+
+Recorded offences reflect incidents recorded by police and are influenced by reporting behaviour, policing practices and administrative definitions. They do not capture all crime or directly measure perceptions of safety.
+
+Statewide trends were calculated by summing recorded offences across LGAs rather than using the separately published statewide totals. Consequently, these figures represent offences captured within the LGA dataset and may not equal the total number of offences recorded across Victoria. Differences in data coverage should be considered when interpreting these trends.
+
+The heatmap covers selected high-volume LGAs rather than a representative sample of Victoria. It uses percentage changes in recorded offence counts, which may also reflect population changes.
+
+The fifth chart presents the composition of alleged offender incidents rather than offending rates. Differences in category shares do not establish differences in offending prevalence, severity or underlying causes.
+
+Finally, alleged offender incidents are distinct from recorded offences, unique alleged offenders and convictions. Patterns among age groups cannot independently establish the causes of changes in recorded crime.
+
+<style>
+#references p {
+  padding-left: 1.27cm;
+  text-indent: -1.27cm;
+}
+</style>
+
+# References
+
+Australian Bureau of Statistics. (2025). *Local government areas (LGA), 2025, GDA2020* [Shapefile]. https://www.abs.gov.au/statistics/standards/australian-statistical-geography-standard-asgs/edition-3-july-2021-june-2026/access-and-downloads/digital-boundary-files
+
+Crime Statistics Agency. (2026a). *Alleged offender incidents – Year ending June 2026* [Data set]. DataVic. https://discover.data.vic.gov.au/dataset/data-tables-alleged-offender-incidents
+
+Crime Statistics Agency. (2026b). *Recorded offences by LGA – Year ending June 2026* [Data set]. DataVic. https://discover.data.vic.gov.au/dataset/data-tables-recorded-offences
+
+OpenAI. (2026, October 26). *APA 7 Citations* [Generative AI chat]. ChatGPT. https://chatgpt.com/share/6adf3832-9800-83ec-b462-d13e28ffeeae 
+
+# Acknowledgements
+
+This investigation was motivated by recent news coverage and public discussions surrounding rising crime in Victoria, particularly near my suburb. These discussions prompted me to explore whether reported increases in crime reflect consistent trends across different communities, offence categories and age groups.
+
+OpenAI's ChatGPT (2026) was used for guidance in referencing. All outputs were reviewed using RMIT's Easy Cite webpage and adapted during development of the report.
